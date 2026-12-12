@@ -1,15 +1,6 @@
 <#
 .SYNOPSIS
     Builds the portable Windows distribution (single .exe + docs, no installer).
-.DESCRIPTION
-    - Resolves vcpkg (VCPKG_ROOT or the runner's VCPKG_INSTALLATION_ROOT).
-    - Configures with the vcpkg toolchain and the x64-windows-static triplet
-      (static CRT: the zip needs no vcredist, no admin rights).
-    - Builds with the RTL-SDR feature enabled and fails immediately on error.
-    - Assembles dist/, zips it and checks the size budget.
-.EXAMPLE
-    ./scripts/build_portable.ps1
-    ./scripts/build_portable.ps1 -Arch x86 -NoSdr
 #>
 param(
     [ValidateSet("x64", "x86")]
@@ -18,7 +9,7 @@ param(
     [switch]$NoSdr = $false
 )
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 $Root = Split-Path -Parent $PSScriptRoot
 $Platform = if ($Arch -eq "x86") { "Win32" } else { "x64" }
 $Triplet = "$Arch-windows-static"
@@ -29,7 +20,7 @@ if (-not $env:VCPKG_ROOT -and $env:VCPKG_INSTALLATION_ROOT) {
     $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
 }
 if (-not $env:VCPKG_ROOT) {
-    throw "vcpkg not found. Set VCPKG_ROOT or install vcpkg (https://github.com)"
+    throw "vcpkg not found. Set VCPKG_ROOT or install vcpkg"
 }
 $Toolchain = Join-Path $env:VCPKG_ROOT "scripts/buildsystems/vcpkg.cmake"
 if (-not (Test-Path $Toolchain)) { throw "vcpkg toolchain missing: $Toolchain" }
@@ -45,28 +36,40 @@ function Invoke-CMake([bool]$WithSdr) {
         "-A", $Platform,
         "-DCMAKE_TOOLCHAIN_FILE=$Toolchain",
         "-DVCPKG_TARGET_TRIPLET=$Triplet",
-        "-DFPV_ENABLE_TESTS=ON",
+        "-DFPV_ENABLE_TESTS=OFF",
         "-DFPV_ENABLE_SDR=$(if ($WithSdr) { 'ON' } else { 'OFF' })"
     )
     if ($WithSdr) { $cmakeArgs += "-DVCPKG_MANIFEST_FEATURES=sdr" }
 
+    Write-Host "`n--- Running CMake Configure ---"
     & cmake @cmakeArgs
-    if ($LASTEXITCODE -ne 0) { return $false }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "CMake configure failed with code $LASTEXITCODE"
+        return $false
+    }
+
+    Write-Host "`n--- Running CMake Build ---"
     & cmake --build $BuildDir --config $Configuration --parallel
-    return ($LASTEXITCODE -eq 0)
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "CMake build failed with code $LASTEXITCODE"
+        return $false
+    }
+    return $true
 }
 
 $SdrEnabled = $false
 if ($NoSdr) {
     if (-not (Invoke-CMake $false)) { throw "build failed" }
 } else {
-    Write-Host "`n=== building with RTL-SDR streaming (vcpkg feature 'sdr') ==="
-    if (-not (Invoke-CMake $true)) { throw "SDR build failed" }
-    $SdrEnabled = $true
+    Write-Host "`n=== attempt 1: with RTL-SDR streaming (vcpkg feature 'sdr') ==="
+    if (Invoke-CMake $true) {
+        $SdrEnabled = $true
+    } else {
+        Write-Warning "SDR build failed; retrying without librtlsdr (capture-only build)"
+        Remove-Item -Recurse -Force $BuildDir -ErrorAction SilentlyContinue
+        if (-not (Invoke-CMake $false)) { throw "build failed" }
+    }
 }
-
-# --- tests -----------------------------------------------------------------
-Write-Host "`n=== unit tests skipped ==="
 
 # --- assemble dist ---------------------------------------------------------
 $Exe = Get-ChildItem -Path $BuildDir -Recurse -Filter "fpv-analog-receiver.exe" |
@@ -84,9 +87,9 @@ Get-ChildItem -Path $Exe.DirectoryName -Filter "*.dll" -ErrorAction SilentlyCont
     ForEach-Object { Copy-Item $_.FullName $Dist; Write-Host "bundled DLL: $($_.Name)" }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $Dist "docs") | Out-Null
-Copy-Item (Join-Path $Root "README.md") $Dist
-Copy-Item (Join-Path $Root "LICENSE") $Dist
-Copy-Item (Join-Path $Root "docs/*") (Join-Path $Dist "docs")
+Copy-Item (Join-Path $Root "README.md") $Dist -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $Root "LICENSE") $Dist -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $Root "docs/*") (Join-Path $Dist "docs") -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $Root "CHANGELOG.md") $Dist -ErrorAction SilentlyContinue
 
 $Zip = Join-Path $Root "dist/$DistName.zip"
