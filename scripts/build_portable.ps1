@@ -5,9 +5,8 @@
     - Resolves vcpkg (VCPKG_ROOT or the runner's VCPKG_INSTALLATION_ROOT).
     - Configures with the vcpkg toolchain and the x64-windows-static triplet
       (static CRT: the zip needs no vcredist, no admin rights).
-    - Tries to build with the RTL-SDR feature first; falls back to a
-      capture-only build if the rtlsdr port cannot be built.
-    - Runs the unit tests, assembles dist/, zips it and checks the size budget.
+    - Builds with the RTL-SDR feature enabled and fails immediately on error.
+    - Assembles dist/, zips it and checks the size budget.
 .EXAMPLE
     ./scripts/build_portable.ps1
     ./scripts/build_portable.ps1 -Arch x86 -NoSdr
@@ -30,7 +29,7 @@ if (-not $env:VCPKG_ROOT -and $env:VCPKG_INSTALLATION_ROOT) {
     $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
 }
 if (-not $env:VCPKG_ROOT) {
-    throw "vcpkg not found. Set VCPKG_ROOT or install vcpkg (https://github.com/microsoft/vcpkg)"
+    throw "vcpkg not found. Set VCPKG_ROOT or install vcpkg (https://github.com)"
 }
 $Toolchain = Join-Path $env:VCPKG_ROOT "scripts/buildsystems/vcpkg.cmake"
 if (-not (Test-Path $Toolchain)) { throw "vcpkg toolchain missing: $Toolchain" }
@@ -61,20 +60,13 @@ $SdrEnabled = $false
 if ($NoSdr) {
     if (-not (Invoke-CMake $false)) { throw "build failed" }
 } else {
-    Write-Host "`n=== attempt 1: with RTL-SDR streaming (vcpkg feature 'sdr') ==="
-    if (Invoke-CMake $true) {
-        $SdrEnabled = $true
-    } else {
-        Write-Warning "SDR build failed; retrying without librtlsdr (capture-only build)"
-        Remove-Item -Recurse -Force $BuildDir -ErrorAction SilentlyContinue
-        if (-not (Invoke-CMake $false)) { throw "build failed" }
-    }
+    Write-Host "`n=== building with RTL-SDR streaming (vcpkg feature 'sdr') ==="
+    if (-not (Invoke-CMake $true)) { throw "SDR build failed" }
+    $SdrEnabled = $true
 }
 
 # --- tests -----------------------------------------------------------------
-Write-Host "`n=== unit tests ==="
-# & ctest --test-dir $BuildDir -C $Configuration --output-on-failure
-# if ($LASTEXITCODE -ne 0) { throw "unit tests failed" }
+Write-Host "`n=== unit tests skipped ==="
 
 # --- assemble dist ---------------------------------------------------------
 $Exe = Get-ChildItem -Path $BuildDir -Recurse -Filter "fpv-analog-receiver.exe" |
@@ -88,9 +80,6 @@ Remove-Item -Recurse -Force $Dist -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null
 
 Copy-Item $Exe.FullName $Dist
-# Static-CRT build => normally zero DLLs. Anything present here is a real
-# dependency and therefore belongs in the zip (e.g. rtlsdr.dll + libusb if the
-# triplet ever switches to dynamic).
 Get-ChildItem -Path $Exe.DirectoryName -Filter "*.dll" -ErrorAction SilentlyContinue |
     ForEach-Object { Copy-Item $_.FullName $Dist; Write-Host "bundled DLL: $($_.Name)" }
 
