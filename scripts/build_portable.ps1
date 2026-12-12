@@ -42,33 +42,26 @@ function Invoke-CMake([bool]$WithSdr) {
     if ($WithSdr) { $cmakeArgs += "-DVCPKG_MANIFEST_FEATURES=sdr" }
 
     Write-Host "`n--- Running CMake Configure ---"
-    & cmake @cmakeArgs
+    & cmake @cmakeArgs 2>&1 | Out-Host
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "CMake configure failed with code $LASTEXITCODE"
-        return $false
+        throw "CMake configure failed with code $LASTEXITCODE"
     }
 
     Write-Host "`n--- Running CMake Build ---"
-    & cmake --build $BuildDir --config $Configuration --parallel
+    & cmake --build $BuildDir --config $Configuration --parallel 2>&1 | Out-Host
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "CMake build failed with code $LASTEXITCODE"
-        return $false
+        throw "CMake build failed with code $LASTEXITCODE"
     }
     return $true
 }
 
 $SdrEnabled = $false
 if ($NoSdr) {
-    if (-not (Invoke-CMake $false)) { throw "build failed" }
+    Invoke-CMake $false | Out-Null
 } else {
-    Write-Host "`n=== attempt 1: with RTL-SDR streaming (vcpkg feature 'sdr') ==="
-    if (Invoke-CMake $true) {
-        $SdrEnabled = $true
-    } else {
-        Write-Warning "SDR build failed; retrying without librtlsdr (capture-only build)"
-        Remove-Item -Recurse -Force $BuildDir -ErrorAction SilentlyContinue
-        if (-not (Invoke-CMake $false)) { throw "build failed" }
-    }
+    Write-Host "`n=== building with RTL-SDR streaming (vcpkg feature 'sdr') ==="
+    Invoke-CMake $true | Out-Null
+    $SdrEnabled = $true
 }
 
 # --- assemble dist ---------------------------------------------------------
