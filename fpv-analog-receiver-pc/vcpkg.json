@@ -1,0 +1,40 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "fpv-analog-receiver-pc",
+  "version-string": "0.1.0",
+  "description": "Portable native Windows receiver for analogue 5.8 GHz FPV video",
+  "homepage": "https://github.com/fpv-analog-receiver/fpv-analog-receiver-pc",
+  "license": "GPL-3.0-or-later",
+  "builtin-baseline": "93ad765c7b66ab9ce97469ec23a90b15c3a14ee5",
+  "dependencies": [
+    {
+      "name": "imgui",
+      "version>=": "1.93.0",
+      "platform": "windows",
+      "features": [ "win32-binding", "dx11-binding" ]
+    },
+    {
+      "name": "gtest",
+      "version>=": "1.18.0",
+      "platform": "windows"
+    }
+  ],
+  "features": {
+    "sdr": {
+      "description": "RTL-SDR raw I/Q streaming via librtlsdr (GPL-2.0-or-later) + libusb",
+      "dependencies": [
+        {
+          "name": "rtlsdr",
+          "version>=": "2.0.2",
+          "platform": "windows"
+        }
+      ]
+    }
+  },
+  "overrides": [
+    { "name": "imgui",  "version": "1.93.0" },
+    { "name": "gtest",  "version": "1.18.0" },
+    { "name": "rtlsdr", "version": "2.0.2" },
+    { "name": "libusb", "version": "1.0.30" }
+  ]
+}

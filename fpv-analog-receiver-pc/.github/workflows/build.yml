@@ -1,0 +1,88 @@
+name: build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core-linux:
+    name: Portable core + unit tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build core, run tests and headless demo
+        run: bash scripts/run_tests.sh
+
+  windows-portable:
+    name: Portable zip (windows ${{ matrix.arch }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            required: true
+          - arch: x86
+            required: false
+    continue-on-error: ${{ matrix.required == false }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve vcpkg
+        shell: pwsh
+        run: |
+          if (-not $env:VCPKG_ROOT -and $env:VCPKG_INSTALLATION_ROOT) {
+            $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
+          }
+          if (-not $env:VCPKG_ROOT) { throw "vcpkg not available on this runner" }
+          "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "vcpkg root: $env:VCPKG_ROOT"
+
+      - name: vcpkg binary cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.vcpkg-cache
+          key: vcpkg-${{ matrix.arch }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-${{ matrix.arch }}-
+
+      - name: Enable binary cache
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .vcpkg-cache | Out-Null
+          "VCPKG_DEFAULT_BINARY_CACHE=$((Resolve-Path .vcpkg-cache).Path)" |
+            Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build portable distribution (build + tests + zip)
+        shell: pwsh
+        run: |
+          & ./scripts/build_portable.ps1 -Arch ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          exit 0
+
+      # The hard gate: CI must fail when the portable zip exceeds 128 MB.
+      - name: Size budget check (<= 128 MB)
+        shell: pwsh
+        run: |
+          $bits = if ("${{ matrix.arch }}" -eq "x86") { "32" } else { "64" }
+          $dist = "dist/fpv-analog-receiver-win$bits"
+          $report = "dist/size-report-win$bits.txt"
+          & ./scripts/measure_size.ps1 -Path $dist -ZipPath "$dist.zip" *> $report
+          $code = $LASTEXITCODE
+          Get-Content $report
+          if ($code -ne 0) { exit 1 }
+          exit 0
+
+      - name: Upload portable zip + size report
+        uses: actions/upload-artifact@v4
+        with:
+          name: fpv-analog-receiver-win${{ matrix.arch }}
+          path: |
+            dist/*.zip
+            dist/size-report-*.txt
+          if-no-files-found: error
